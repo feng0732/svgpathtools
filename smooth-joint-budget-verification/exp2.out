@@ -1,0 +1,70 @@
+scipy quad available: False
+
+=== E1: Line-Line joint. mjs=3 -> a<=1.5, tightness=1.99, L=100 ===
+ang   a      b        max|p-q|   d(elbow,rays)  d(q,new)   hullR    G1  |c'(0)|/L'   dL
+ 10  1.500 0.01500   1.500000       0.129911   0.130407  1.50000 True       1.52e-04 -0.011415
+ 30  1.500 0.01500   1.500000       0.374062   0.387258  1.50000 True       1.52e-04 -0.102218
+ 45  1.500 0.01500   1.500000       0.529004   0.572590  1.50000 True       1.52e-04 -0.228351
+ 60  1.500 0.01500   1.500000       0.647895   0.748125  1.50000 True       1.52e-04 -0.401905
+ 90  1.500 0.01500   1.500000       0.748125   1.058009  1.50000 True       1.52e-04 -0.878635
+120  1.500 0.01500   1.500000       0.647895   1.295791  1.50000 True       1.52e-04 -1.499908
+150  1.500 0.01500   1.500000       0.374062   1.445267  1.50000 True       1.52e-04 -2.223339
+170  1.500 0.01500   1.500000       0.129911   1.490556  1.50000 True       1.52e-04 -2.738002
+179  1.500 0.01500   1.500000       0.013057   1.496193  1.50000 True       1.52e-04 -2.971318
+
+=== E2: 90-deg Line-Line, vary tightness (a=1.5) ===
+tight b/a   max|p-q|   d(elbow,rays)  d(q,new)   hullR       dL
+ 0.01 1.990   1.500000       0.376875   0.532982  1.50000 -0.567549
+ 0.50 1.500   1.500000       0.468750   0.662913  1.50000 -0.676698
+ 1.00 1.000   1.500000       0.562500   0.795495  1.50000 -0.770600
+ 1.50 0.500   1.500000       0.656250   0.928078  1.50000 -0.842378
+ 1.90 0.100   1.500000       0.731250   1.034144  1.50000 -0.876131
+ 1.99 0.010   1.500000       0.748125   1.058009  1.50000 -0.878635
+
+=== E3: short segments shrink a ===
+L=100.00 a_expected= 1.5000 a_actual= 1.5000 trimmed0 len= 98.5000
+L= 20.00 a_expected= 1.0000 a_actual= 1.0000 trimmed0 len= 19.0000
+L= 10.00 a_expected= 0.5000 a_actual= 0.5000 trimmed0 len=  9.5000
+L=  3.00 a_expected= 0.1500 a_actual= 0.1500 trimmed0 len=  2.8500
+L=  1.00 a_expected= 0.0500 a_actual= 0.0500 trimmed0 len=  0.9500
+L=  0.30 a_expected= 0.0150 a_actual= 0.0150 trimmed0 len=  0.2850
+
+=== E4: Line -> Cubic (q retained as elbow end) ===
+tightness= 1.99: elbow.end==q:True seg1 unchanged:True hullR=1.50000 (a=1.5, ratio 1.0000) G1@end:True
+tightness= 1.00: elbow.end==q:True seg1 unchanged:True hullR=1.50000 (a=1.5, ratio 1.0000) G1@end:True
+tightness= 0.01: elbow.end==q:True seg1 unchanged:True hullR=1.99500 (a=1.5, ratio 1.3300) G1@end:True
+
+=== E5: Cubic -> Cubic recursive branch ===
+L0=41.5466 L1=58.1830 a=1.50000
+trim seg0=0.750000 (a/2=0.750000); trim seg1=0.750000
+elbow segs=5 max|bp-q|=0.74976
+G1 breaks in chain: 0
+
+=== E6: polygon paths, two-sided Hausdorff vs mjs ===
+n=  5 mjs=3: segs 5->10 H(new->old)=0.711611 (mjs/2=1.5) H(old->new)=0.879474 dLen=-2.86461 diffable=True
+n=  8 mjs=3: segs 8->16 H(new->old)=0.529108 (mjs/2=1.5) H(old->new)=0.572590 dLen=-1.82681 diffable=True
+n= 20 mjs=3: segs 20->40 H(new->old)=0.120599 (mjs/2=1.5) H(old->new)=0.122053 dLen=-0.36766 diffable=True
+n= 50 mjs=1.0: segs 50->100 H(new->old)=0.019753 (mjs/2=0.5) H(old->new)=0.019664 dLen=-0.05905 diffable=True
+
+=== E7: dense kinks, /20 shrinkage and continuity ===
+R=10.0 n=  5 edge=11.7557 a=0.58779 2a/edge=0.1000 continuous=True segs=10
+R=10.0 n= 20 edge= 3.1287 a=0.15643 2a/edge=0.1000 continuous=True segs=40
+R=10.0 n= 80 edge= 0.7852 a=0.03926 2a/edge=0.1000 continuous=True segs=160
+R= 2.0 n= 40 edge= 0.3138 a=0.01569 2a/edge=0.1000 continuous=True segs=80
+
+=== E8: 180-deg reversal retained as kink ===
+kinks before: [1, 2]
+segs 3->4 kinks after: [1]
+Path.curvature at retained kink = inf
+
+=== E9: square: length/area/export under various mjs ===
+mjs=  3: len 400.000000->396.485459 (d=-3.514541) area 10000.000000->9995.517985 (d=-4.482015) segs=8
+mjs= 10: len 400.000000->388.716859 (d=-11.283141) area 10000.000000->9953.782255 (d=-46.217745) segs=8
+mjs= 30: len 400.000000->388.716859 (d=-11.283141) area 10000.000000->9953.782255 (d=-46.217745) segs=8
+d() round-trip equal: True
+d-string head: M 1.5,0.0 L 98.5,0.0 C 98.505,0.0 100.0,1.495 100.0,1.5 L 100.0,98.5 C 100.0,98.505 98.505,100.0 98.5,100.0 L 1.5,100.0 C 1.495,100.0 0.0,98.505 0.0,9
+
+=== E10: cubic with vanishing endpoint derivative (fallback tangent) ===
+unit_tangent(0) = (0.7071067811865476+0.7071067811865476j)
+smoothed_joint used fallback; hullR = 1.0
+ALL DONE

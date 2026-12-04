@@ -1,0 +1,27 @@
+=== A1: analytic chord bound a*sin(theta/2) vs measured H(old->new) ===
+n-gon (R=50, mjs=3, t=1.99): edge, a, analytic, measured vertex dist
+n=  5 edge= 58.7785 a=1.50000 analytic=0.881678 measured=0.879474
+n=  8 edge= 38.2683 a=1.50000 analytic=0.574025 measured=0.572590
+n= 12 edge= 25.8819 a=1.29410 analytic=0.334936 measured=0.317394
+n= 20 edge= 15.6434 a=0.78217 analytic=0.122359 measured=0.115950
+n= 50 edge=  6.2791 a=0.31395 analytic=0.019713 measured=0.018681
+
+=== A2: Arc enters generic curve branch (not Line) ===
+output segment types: ['Line', 'CubicBezier', 'Arc']
+arc trimmed in place? s1t is Arc: True
+G1 breaks: 0
+
+=== A3: Quadratic in generic branch ===
+output segment types: ['Line', 'CubicBezier', 'QuadraticBezier']
+G1 breaks: 0
+
+=== A4: open path endpoints never move ===
+start preserved: True  end preserved: True
+
+=== A5: kink spacing vs a: adjacent joints on a short shared segment ===
+d=100.00: output segs=5, continuous=True
+d= 20.00: output segs=5, continuous=True
+d= 10.00: output segs=5, continuous=True
+d=  3.00: output segs=5, continuous=True
+d=  1.00: output segs=5, continuous=True
+DONE-A
