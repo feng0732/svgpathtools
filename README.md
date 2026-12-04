@@ -25,6 +25,7 @@ Some included tools:
 - find a **bounding box** for a path or segment
 - **reverse** segment/path orientation
 - **crop** and **split** paths and segments
+- **split an outline with finite cutting lines while keeping source-location provenance** (see [Splitting an outline with provenance](#splitting-an-outline-with-provenance)); every fragment maps back to the original segment and parameter it came from, even after repeated cuts
 - **smooth** paths (i.e. smooth away kinks to make paths differentiable)
 - **transition maps** from path domain to segment domain and back (T2t and t2T)
 - compute **area** enclosed by a closed path
@@ -452,6 +453,63 @@ disvg(paths, filename='output_intersections.svg', attributes=attributes,
 ```
 
 ![output_intersections.svg](output_intersections.svg)
+
+### Splitting an outline with provenance
+
+A vector editor that cuts an outline into editable pieces still needs to know
+where every piece came from, so that a point on a piece can be traced back to
+the original outline (and vice-versa).  The `svgpathtools.splitting`
+submodule does this for paths made of `Line`, `QuadraticBezier` and
+`CubicBezier` segments.  The outline is split at every *isolated*
+intersection with one or more finite cutting lines; a positive-length
+overlap raises `SplitError` because it has no well-defined set of cut
+points.
+
+```python
+from svgpathtools import Line, QuadraticBezier, CubicBezier, Path
+from svgpathtools.splitting import split_path, recut
+
+outline = Path(
+    Line(0 + 0j, 10 + 0j),
+    QuadraticBezier(10 + 0j, 15 + 5j, 10 + 10j),
+    CubicBezier(10 + 10j, 5 + 15j, 15 + 20j, 0 + 20j),
+)
+cutter = Line(7 - 5j, 7 + 25j)
+
+result = split_path(outline, cutter)
+result.fragments          # TracedPath objects, ordered along the outline
+result.cut_points         # CutPoint objects, one per isolated intersection
+result.reconstruct()      # a Path geometrically equal to the original outline
+
+# Every fragment keeps its provenance: a (segment_index, t0, t1) interval
+# into the ORIGINAL outline.  Curve type and geometry are unchanged.
+fragment = result.fragments[0]
+traced = fragment[0]
+seg_index, source_t = traced.map_to_source(0.5)
+assert abs(traced.point(0.5) - outline[seg_index].point(source_t)) < 1e-9
+
+# The inverse direction works too: find the fragment holding any original
+# position, with a consistent half-open ownership at shared cut points.
+fragment, traced, local_u = result.locate_segment(seg_index, source_t)
+
+# Cutting a fragment again keeps tracing all the way back to the first
+# outline (the provenance intervals are composed).
+again = recut(fragment, Line(12 - 5j, 12 + 25j))
+```
+
+Properties guaranteed by `split_path`:
+
+* fragments are returned in the outline's traversal order, and reversing a
+  cutting line does not change that order;
+* open and closed contours keep their own traversal order and discontinuous
+  subpaths stay separated;
+* the fragments reconstruct the full input outline with identical curve
+  types and geometry;
+* each fragment position maps to an original outline segment and parameter,
+  and `SplitResult.locate_segment` finds the fragment for any original
+  position -- including after repeated `recut` calls;
+* neither the input outline nor any previously produced fragment is mutated;
+* positive-length (non-isolated) intersections raise `SplitError`.
 
 ### An Advanced Application:  Offsetting Paths
 Here we'll find the [offset curve](https://en.wikipedia.org/wiki/Parallel_curve) for a few paths.
