@@ -2502,7 +2502,52 @@ class Path(MutableSequence):
     _end = None
     element = None
     transform = None
+    # Optional coordinate-provenance record attached when an SVG document
+    # is flattened with `coordinate_provenance=True`; see
+    # svgpathtools.coordinate_provenance.CoordinateProvenance.
+    coordinate_provenance = None
     meta = None  # meant as container for storage of arbitrary meta data
+
+    @property
+    def provenance(self):
+        """Alias for :attr:`coordinate_provenance`."""
+        return self.coordinate_provenance
+
+    @property
+    def coordinate_source(self):
+        """Alias for :attr:`coordinate_provenance`."""
+        return self.coordinate_provenance
+
+    @property
+    def composite_transform(self):
+        """The local-to-document matrix applied during SVG flattening.
+
+        Identical to :attr:`transform` (``None`` for paths that were not
+        read from an SVG document).  The full per-level breakdown is in
+        :attr:`coordinate_provenance`.
+        """
+        return self.transform
+
+    @property
+    def local_to_document_transform(self):
+        """Alias for :attr:`composite_transform`."""
+        return self.transform
+
+    @property
+    def ancestor_groups(self):
+        """The ancestor ``<g>`` elements recorded during flattening.
+
+        Returns an empty list when provenance was not requested (or the
+        path did not come from an SVG document).
+        """
+        record = self.coordinate_provenance
+        return [] if record is None else list(record.groups)
+
+    @property
+    def transform_chain(self):
+        """The recorded level-by-level transform steps, outermost first."""
+        record = self.coordinate_provenance
+        return [] if record is None else list(record.steps)
 
     def __init__(self, *segments, **kw):
         self._length = None

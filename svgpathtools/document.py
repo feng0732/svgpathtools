@@ -23,6 +23,12 @@ Example:
         >>     transform = result.transform
         >>     # Use the transform that was applied to the path.
         >>     foo(path.transform)
+        >> path = doc.paths()[0]
+        >> # Optional: also learn how the local coordinates became these
+        >> # document coordinates (ancestor groups and their transforms).
+        >> record = path.coordinate_provenance
+        >> record.composite_transform  # local -> document matrix
+        >> [step.element for step in record.steps]
         >> foo(doc.tree)  # do stuff using ElementTree's functionality
         >> doc.display()  # display doc in OS's default application
         >> doc.save('my_new_file.html')
@@ -53,6 +59,8 @@ from .svg_to_paths import (path2pathd, ellipse2pathd, line2pathd,
                            polyline2pathd, polygon2pathd, rect2pathd)
 from .misctools import open_in_browser
 from .path import transform, Path, is_path_segment
+from .coordinate_provenance import (CoordinateProvenance, TransformStep,
+                                    resolve_provenance_option)
 
 # To maintain forward/backward compatibility
 try:
@@ -85,7 +93,9 @@ SVG_GROUP_TAG = 'svg:g'
 def flattened_paths(group, group_filter=lambda x: True,
                     path_filter=lambda x: True, path_conversions=CONVERSIONS,
                     group_search_xpath=SVG_GROUP_TAG,
-                    strict_transform_parsing=False):
+                    strict_transform_parsing=False,
+                    coordinate_provenance=False,
+                    **provenance_options):
     """Returns the paths inside a group (recursively), expressing the
     paths in the base coordinates.
 
@@ -107,7 +117,24 @@ def flattened_paths(group, group_filter=lambda x: True,
             raised when a transform attribute contains invalid syntax;
             by default invalid transform substrings are skipped with
             an SVGSyntaxWarning.
+        coordinate_provenance (bool): If true, every returned Path gets a
+            `coordinate_provenance` attribute (a
+            :class:`~svgpathtools.coordinate_provenance.CoordinateProvenance`
+            record).  It lists the real element hierarchy from `group` to
+            the path element (each level's own transform plus the
+            cumulative transform) and the composite local-to-base
+            transform, which equals `path.transform`.  The returned Path
+            objects, their order and the XML tree are unchanged; without
+            this option nothing extra is attached.  Note that the chain
+            starts at `group`, so the base frame is the frame containing
+            `group`; use `Document.paths_from_group()` for a nested group
+            to get the full document basis.
+        provenance_options: Optional synonym keywords for the same switch,
+            e.g. ``provenance=True``; see
+            :data:`svgpathtools.coordinate_provenance.PROVENANCE_OPTION_ALIASES`.
     """
+    coordinate_provenance = resolve_provenance_option(
+        coordinate_provenance, provenance_options)
     if not isinstance(group, Element):
         raise TypeError('Must provide an xml.etree.Element object. '
                         'Instead you provided {0}'.format(type(group)))
@@ -124,21 +151,33 @@ def flattened_paths(group, group_filter=lambda x: True,
     # entry is its transform. As we pop each entry in the stack, we
     # will add all its child group elements to the stack.
     StackElement = collections.namedtuple('StackElement',
-                                          ['group', 'transform'])
+                                          ['group', 'transform', 'chain'])
 
-    def new_stack_element(element, last_tf):
-        return StackElement(element, last_tf.dot(
-            parse_transform(element.get('transform'),
-                            strict=strict_transform_parsing)))
+    def new_stack_element(element, last_tf, last_chain, kind):
+        own_tf = parse_transform(element.get('transform'),
+                                 strict=strict_transform_parsing)
+        tf = last_tf.dot(own_tf)
+        # The chain is only built when provenance is requested; otherwise
+        # it stays None so the ordinary traversal has no extra overhead.
+        chain = None
+        if coordinate_provenance:
+            step = TransformStep(element, own_tf, tf, kind,
+                                 len(last_chain))
+            chain = last_chain + (step,)
+        return StackElement(element, tf, chain)
 
-    def get_relevant_children(parent, last_tf):
+    def get_relevant_children(parent, last_tf, last_chain):
         children = []
         for elem in filter(group_filter,
                            parent.iterfind(group_search_xpath, SVG_NAMESPACE)):
-            children.append(new_stack_element(elem, last_tf))
+            children.append(new_stack_element(elem, last_tf, last_chain,
+                                              'group'))
         return children
 
-    stack = [new_stack_element(group, np.identity(3))]
+    # The traversal root; for provenance this is the outermost element of
+    # the recorded chain and defines the output coordinate basis.
+    traversal_root = group
+    stack = [new_stack_element(group, np.identity(3), (), 'root')]
 
     paths = []
     while stack:
@@ -150,15 +189,23 @@ def flattened_paths(group, group_filter=lambda x: True,
         for key, converter in path_conversions.items():
             for path_elem in filter(path_filter, top.group.iterfind(
                     'svg:'+key, SVG_NAMESPACE)):
-                path_tf = top.transform.dot(
-                    parse_transform(path_elem.get('transform'),
-                                    strict=strict_transform_parsing))
+                own_tf = parse_transform(path_elem.get('transform'),
+                                         strict=strict_transform_parsing)
+                path_tf = top.transform.dot(own_tf)
                 path = transform(parse_path(converter(path_elem)), path_tf)
                 path.element = path_elem
                 path.transform = path_tf
+                if coordinate_provenance:
+                    chain = top.chain + (
+                        TransformStep(path_elem, own_tf, path_tf, 'path',
+                                      len(top.chain)),)
+                    path.coordinate_provenance = CoordinateProvenance(
+                        path, path_elem, chain, root=traversal_root,
+                        composite_transform=path_tf)
                 paths.append(path)
 
-        stack.extend(get_relevant_children(top.group, top.transform))
+        stack.extend(get_relevant_children(top.group, top.transform,
+                                           top.chain))
 
     return paths
 
@@ -168,7 +215,9 @@ def flattened_paths_from_group(group_to_flatten, root, recursive=True,
                                path_filter=lambda x: True,
                                path_conversions=CONVERSIONS,
                                group_search_xpath=SVG_GROUP_TAG,
-                               strict_transform_parsing=False):
+                               strict_transform_parsing=False,
+                               coordinate_provenance=False,
+                               **provenance_options):
     """Flatten all the paths in a specific group.
 
     The paths will be flattened into the 'root' frame. Note that root
@@ -177,7 +226,15 @@ def flattened_paths_from_group(group_to_flatten, root, recursive=True,
 
     If `strict_transform_parsing` is true, a ValueError is raised when
     a transform attribute contains invalid syntax; by default invalid
-    transform substrings are skipped with an SVGSyntaxWarning."""
+    transform substrings are skipped with an SVGSyntaxWarning.
+
+    If `coordinate_provenance` is true, every returned Path gets a
+    `coordinate_provenance` record whose chain runs from `root` down
+    through the ancestor groups to the path element.  Because `root` is
+    the traversal root, the composite transform of the record uses the
+    same coordinate basis as when flattening the whole document with a
+    root-level call.  Synonym keywords (e.g. ``provenance=True``) are
+    accepted too."""
 
     if not any(group_to_flatten is descendant for descendant in root.iter()):
         warnings.warn('The requested group_to_flatten is not a '
@@ -239,7 +296,36 @@ def flattened_paths_from_group(group_to_flatten, root, recursive=True,
 
     return flattened_paths(root, desired_group_filter, desired_path_filter,
                            path_conversions, group_search_xpath,
-                           strict_transform_parsing=strict_transform_parsing)
+                           strict_transform_parsing=strict_transform_parsing,
+                           coordinate_provenance=coordinate_provenance,
+                           **provenance_options)
+
+
+def flattened_paths_with_provenance(group, **kwargs):
+    """Like :func:`flattened_paths`, returning ``(paths, provenances)``.
+
+    The second list holds one
+    :class:`~svgpathtools.coordinate_provenance.CoordinateProvenance`
+    record per path, in the same order; it is empty when the path list is
+    empty.  Provenance is always enabled here, so callers do not need to
+    pass ``coordinate_provenance=True`` themselves.
+    """
+    kwargs.pop('coordinate_provenance', None)
+    paths = flattened_paths(group, coordinate_provenance=True, **kwargs)
+    return paths, [path.coordinate_provenance for path in paths]
+
+
+def flattened_paths_from_group_with_provenance(group_to_flatten, root,
+                                               **kwargs):
+    """Like :func:`flattened_paths_from_group`, returning a pair.
+
+    Returns ``(paths, provenances)`` aligned by position; provenance is
+    always enabled.
+    """
+    kwargs.pop('coordinate_provenance', None)
+    paths = flattened_paths_from_group(
+        group_to_flatten, root, coordinate_provenance=True, **kwargs)
+    return paths, [path.coordinate_provenance for path in paths]
 
 
 class Document:
@@ -289,18 +375,40 @@ class Document:
                         strict_transform_parsing=strict_transform_parsing)
 
     def paths(self, group_filter=lambda x: True,
-              path_filter=lambda x: True, path_conversions=CONVERSIONS):
+              path_filter=lambda x: True, path_conversions=CONVERSIONS,
+              coordinate_provenance=False, **provenance_options):
         """Returns a list of all paths in the document.
 
         Note that any transform attributes are applied before returning
         the paths.
+
+        If `coordinate_provenance` is true, each returned Path carries a
+        `coordinate_provenance` record.  The traversal starts at the
+        document root, so the record's chain covers the real group
+        hierarchy from the document root to the path element and its
+        composite transform maps local coordinates to the document
+        coordinates used by the flattened paths.  Synonym keywords
+        (e.g. ``provenance=True``) are accepted too.
         """
         return flattened_paths(
             self.tree.getroot(), group_filter, path_filter, path_conversions,
-            strict_transform_parsing=self.strict_transform_parsing)
+            strict_transform_parsing=self.strict_transform_parsing,
+            coordinate_provenance=coordinate_provenance,
+            **provenance_options)
 
     def paths_from_group(self, group, recursive=True, group_filter=lambda x: True,
-                         path_filter=lambda x: True, path_conversions=CONVERSIONS):
+                         path_filter=lambda x: True, path_conversions=CONVERSIONS,
+                         coordinate_provenance=False, **provenance_options):
+        """Returns the paths inside a group, flattened into document
+        coordinates.
+
+        If `coordinate_provenance` is true, each returned Path carries a
+        `coordinate_provenance` record.  The traversal starts at the
+        document root (even for a nested group), so the record's chain
+        and composite transform use exactly the same document coordinate
+        basis as `paths()` does for the same path.  Synonym keywords
+        (e.g. ``provenance=True``) are accepted too.
+        """
         if all(isinstance(s, string) for s in group):
             # If we're given a list of strings, assume it represents a
             # nested sequence
@@ -318,7 +426,40 @@ class Document:
         return flattened_paths_from_group(
             group, self.tree.getroot(), recursive, group_filter, path_filter,
             path_conversions,
-            strict_transform_parsing=self.strict_transform_parsing)
+            strict_transform_parsing=self.strict_transform_parsing,
+            coordinate_provenance=coordinate_provenance,
+            **provenance_options)
+
+    def paths_with_provenance(self, group_filter=lambda x: True,
+                              path_filter=lambda x: True,
+                              path_conversions=CONVERSIONS):
+        """Returns ``(paths, provenances)`` for the whole document.
+
+        This is a convenience wrapper around
+        ``paths(coordinate_provenance=True)``: the first item is the usual
+        list of flattened Path objects and the second holds one
+        :class:`~svgpathtools.coordinate_provenance.CoordinateProvenance`
+        record per path, in the same order.  Path selection and the
+        document coordinate basis are exactly those of :meth:`paths`.
+        """
+        paths = self.paths(group_filter, path_filter, path_conversions,
+                           coordinate_provenance=True)
+        return paths, [path.coordinate_provenance for path in paths]
+
+    def paths_from_group_with_provenance(self, group, recursive=True,
+                                         group_filter=lambda x: True,
+                                         path_filter=lambda x: True,
+                                         path_conversions=CONVERSIONS):
+        """Returns ``(paths, provenances)`` for a group.
+
+        Convenience wrapper around
+        ``paths_from_group(..., coordinate_provenance=True)``; the
+        document coordinate basis is the same as for :meth:`paths`.
+        """
+        paths = self.paths_from_group(
+            group, recursive, group_filter, path_filter, path_conversions,
+            coordinate_provenance=True)
+        return paths, [path.coordinate_provenance for path in paths]
 
     def add_path(self, path, attribs=None, group=None):
         """Add a new path to the SVG."""

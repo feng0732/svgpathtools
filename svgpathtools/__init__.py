@@ -13,7 +13,14 @@ from .polytools import polyroots, polyroots01, rational_limit, real, imag
 from .misctools import hex2rgb, rgb2hex
 from .smoothing import smoothed_path, smoothed_joint, is_differentiable, kinks
 from .document import (Document, CONVERSIONS, CONVERT_ONLY_PATHS,
-                       SVG_GROUP_TAG, SVG_NAMESPACE)
+                       SVG_GROUP_TAG, SVG_NAMESPACE,
+                       flattened_paths_with_provenance,
+                       flattened_paths_from_group_with_provenance)
+from .coordinate_provenance import (CoordinateProvenance, TransformStep,
+                                    coordinate_provenances,
+                                    get_coordinate_provenances,
+                                    resolve_provenance_option,
+                                    PROVENANCE_OPTION_ALIASES)
 from .svg_io_sax import SaxDocument
 
 try:
