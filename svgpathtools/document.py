@@ -299,6 +299,31 @@ class Document:
             self.tree.getroot(), group_filter, path_filter, path_conversions,
             strict_transform_parsing=self.strict_transform_parsing)
 
+    def area_contributions(self, chord_length=1e-4):
+        """Traceable signed-area contributions for every contour in the doc.
+
+        This is a convenience wrapper around
+        :func:`svgpathtools.areacontrib.area_contributions` applied to
+        :meth:`paths` (group transforms already flattened into document
+        coordinates).  Each record references the original segment and the
+        closed contour it belongs to; the sum per contour restores that
+        contour's signed area under the same convention as
+        :meth:`svgpathtools.Path.area`.
+        """
+        from .areacontrib import area_contributions
+        return area_contributions(self.paths(), chord_length=chord_length)
+
+    def contour_area_reports(self, chord_length=1e-4):
+        """One :class:`~svgpathtools.areacontrib.ContourAreaReport` per contour.
+
+        Wraps :func:`svgpathtools.areacontrib.contour_area_reports` over
+        :meth:`paths`; multi-subpath ``<path>`` elements (outer shape plus
+        holes) are split into separate contours without adding connecting
+        area.
+        """
+        from .areacontrib import contour_area_reports
+        return contour_area_reports(self.paths(), chord_length=chord_length)
+
     def paths_from_group(self, group, recursive=True, group_filter=lambda x: True,
                          path_filter=lambda x: True, path_conversions=CONVERSIONS):
         if all(isinstance(s, string) for s in group):

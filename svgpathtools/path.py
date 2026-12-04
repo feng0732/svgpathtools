@@ -3008,6 +3008,58 @@ class Path(MutableSequence):
                 bezier_path_approximation.append(seg)
         return area_without_arcs(Path(*bezier_path_approximation))
 
+    def area_contributions(self, chord_length=1e-4):
+        """Return the signed-area contribution of every segment.
+
+        This is the traceable, segment-by-segment decomposition of
+        :meth:`area`.  Each returned
+        :class:`svgpathtools.areacontrib.AreaContribution` record keeps a
+        reference to the original segment object (and its index in this
+        Path) and to the owning contour; ``sum(record.value for record in
+        result)`` reconstructs ``self.area(chord_length)`` up to
+        floating-point summation order.
+
+        The per-segment convention is the same Green-theorem integral used
+        by :meth:`area`, ``c = integral_0^1 x(t) * y'(t) dt``; Arc segments
+        use the same chord-length approximation.  See
+        :mod:`svgpathtools.areacontrib` for the full convention statement
+        and for multi-contour (hole-aware) analysis via
+        :func:`svgpathtools.areacontrib.contour_area_reports`.
+
+        Preconditions and the direction/precision conventions are identical
+        to :meth:`area` (the Path must be non-empty, continuous and closed).
+        """
+        from .areacontrib import path_area_contributions
+        return path_area_contributions(self, chord_length=chord_length)
+
+    def area_contribution_report(self, chord_length=1e-4):
+        """Return a :class:`~svgpathtools.areacontrib.ContourAreaReport`.
+
+        The report is a sequence of :class:`AreaContribution` records plus
+        the contour's signed area (taken from :meth:`area`) and orientation.
+        """
+        from .areacontrib import contour_area_report
+        return contour_area_report(self, chord_length=chord_length)
+
+    def contour_area_reports(self, chord_length=1e-4):
+        """Split this Path into closed contours and report each one.
+
+        Unlike :meth:`area_contributions`, this handles Path objects that
+        contain several disconnected subpaths (e.g. an outer contour plus
+        holes encoded with ``M`` moves): :meth:`continuous_subpaths` splits
+        them and each closed subpath gets its own report.  Subpaths are
+        never joined by synthetic connecting segments, so no extra connecting
+        area is introduced.
+        """
+        from .areacontrib import contour_area_reports as _contour_reports
+        return _contour_reports(self, chord_length=chord_length)
+
+    # Singular-name alias for editors that think of the per-segment
+    # decomposition as one contribution query.
+    def area_contribution(self, chord_length=1e-4):
+        """Alias for :meth:`area_contributions`."""
+        return self.area_contributions(chord_length=chord_length)
+
     def intersect(self, other_curve, justonemode=False, tol=1e-12):
         """Finds intersections of `self` with `other_curve`
 
@@ -3431,3 +3483,16 @@ class Path(MutableSequence):
                 current_pos = end
 
         return segments
+
+
+# Traceable signed-area contribution API.  The implementation lives in
+# :mod:`svgpathtools.areacontrib`; re-exported here so the feature is also
+# reachable from ``svgpathtools.path`` alongside :meth:`Path.area`.
+from .areacontrib import (  # noqa: E402,F401
+    AreaContribution, ContourAreaReport, AreaContributionAnalysis,
+    area_contributions, contour_area_reports, analyze_area_contributions,
+    path_area_contributions, contour_area_report,
+    segment_area_contribution, arc_chord_segments, total_signed_area,
+    CONVENTION, CONVENTION_X_DY, CONVENTION_SYMMETRIC,
+    CONVENTION_ANCHORED_FAN, CONVENTION_DESCRIPTION, DEFAULT_CHORD_LENGTH,
+)
