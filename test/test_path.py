@@ -1052,6 +1052,465 @@ class TestPath(unittest.TestCase):
         with self.assertRaises(AssertionError):
             p_open.cropped(1, 0)
 
+    # ------------------------------------------------------------------
+    # Interval cropping (Path.cropped) geometric contract.
+    #
+    # A fragment cut from a contour must keep the original geometry,
+    # direction and continuous order.  Its path parameter is a fresh
+    # arc-length parameterization on [0, 1], so the positioning relative
+    # to the original path is checked either directly (when every
+    # segment has the same length) or by matching equal arc-length
+    # fractions.  On a closed contour the fragment may cross the
+    # head-to-tail seam while continuing in the forward direction.
+    # ------------------------------------------------------------------
+
+    CROP_TOL = 1e-10
+    # Arc endpoints are reconstructed through trigonometric
+    # parameterization in Arc.cropped, so arc-containing fragments agree
+    # with the source only to arc point-evaluation precision.
+    ARC_CROP_TOL = 1e-6
+
+    def _assert_same_points_by_arc_fraction(self, fragment, source, T0, T1,
+                                            tol=1e-8):
+        """Asserts that each point reached after a fraction `f` of the
+        fragment's retained travel coincides with the point reached on
+        `source` after the same arc-length distance measured forward
+        from `source.point(T0)` (wrapping through the seam when
+        T0 > T1 on a closed path)."""
+        retained = fragment.length()
+        source_length = source.length()
+        start_distance = source.length(0, T0)
+        for f in np.linspace(0.0, 1.0, 21):
+            s = f * retained
+            if s == 0.0:
+                frag_point = fragment.point(0.0)
+            elif np.isclose(s, retained):
+                frag_point = fragment.point(1.0)
+            else:
+                frag_point = fragment.point(fragment.ilength(s))
+            source_distance = (start_distance + s) % source_length
+            if source_distance == 0.0 and f != 0.0:
+                source_point = source.point(1.0)
+            elif np.isclose(source_distance, source_length):
+                source_point = source.point(1.0)
+            else:
+                source_point = source.point(source.ilength(source_distance))
+            self.assertAlmostEqual(
+                frag_point, source_point, delta=tol,
+                msg=("arc-length fraction {} of the fragment is not on the "
+                     "original contour ({} != {})".format(
+                         f, frag_point, source_point)))
+
+    def _assert_forward_order(self, path, fragment, T0, T1):
+        """The fragment must walk the original segments forward, in
+        their original order, starting on the segment containing T0."""
+        n = len(path)
+        idx0, _ = path.T2t(T0)
+        if T0 < T1:
+            expected_indices = list(range(idx0, n))
+        else:
+            # wrap-around: forward from idx0 to the end, then from the
+            # first segment up to the segment containing T1.
+            idx1, _ = path.T2t(T1)
+            expected_indices = list(range(idx0, n)) + list(range(0, idx1 + 1))
+        # Full interior segments appearing in the fragment must appear
+        # in forward order and be identical objects' geometry.
+        full_segments = [seg for seg in fragment
+                         if any(seg == path[i] for i in range(n))]
+        ordered_source = [path[i] for i in expected_indices]
+        for seg in full_segments:
+            self.assertIn(seg, ordered_source)
+        self.assertEqual(
+            [ordered_source.index(seg) for seg in full_segments],
+            sorted(ordered_source.index(seg) for seg in full_segments))
+
+    def test_cropped_endpoints_locate_on_original_path(self):
+        # Open path built from all four segment kinds' parameter ranges.
+        # The final Arc reconstructs its endpoints from its trig
+        # parameterization, so its fragments match to arc precision.
+        open_path = Path(
+            Line(0, 10),
+            CubicBezier(10, 10 + 10j, 20 + 10j, 20),
+            QuadraticBezier(20, 30 - 5j, 40),
+            Arc(40, 5 + 5j, 0, 0, 1, 50))
+        for T0, T1 in [(0.0, 1.0), (0.0, 0.5), (0.2, 0.8), (0.37, 0.63)]:
+            fragment = open_path.cropped(T0, T1)
+            self.assertAlmostEqual(fragment.point(0), open_path.point(T0),
+                                   delta=self.ARC_CROP_TOL)
+            self.assertAlmostEqual(fragment.point(1), open_path.point(T1),
+                                   delta=self.ARC_CROP_TOL)
+            self.assertAlmostEqual(fragment.start, open_path.point(T0),
+                                   delta=self.ARC_CROP_TOL)
+            self.assertAlmostEqual(fragment.end, open_path.point(T1),
+                                   delta=self.ARC_CROP_TOL)
+
+        # Bezier-only endpoints match to (near) machine precision.
+        bezier_path = Path(
+            Line(0, 10),
+            CubicBezier(10, 10 + 10j, 20 + 10j, 20),
+            QuadraticBezier(20, 30 - 5j, 40))
+        for T0, T1 in [(0.0, 1.0), (0.2, 0.8), (0.37, 0.63)]:
+            fragment = bezier_path.cropped(T0, T1)
+            self.assertAlmostEqual(fragment.point(0), bezier_path.point(T0),
+                                   delta=self.CROP_TOL)
+            self.assertAlmostEqual(fragment.point(1), bezier_path.point(T1),
+                                   delta=self.CROP_TOL)
+
+        # Closed square: a wrap-around interval (T0 > T1).
+        square = Path(Line(0, 1), Line(1, 1 + 1j),
+                      Line(1 + 1j, 1j), Line(1j, 0))
+        fragment = square.cropped(0.75, 0.25)
+        self.assertAlmostEqual(fragment.point(0), square.point(0.75),
+                               delta=self.CROP_TOL)
+        self.assertAlmostEqual(fragment.point(1), square.point(0.25),
+                               delta=self.CROP_TOL)
+
+    def test_cropped_geometry_matches_open_path(self):
+        open_path = Path(
+            Line(0, 10),
+            CubicBezier(10, 10 + 10j, 20 + 10j, 20),
+            QuadraticBezier(20, 30 - 5j, 40),
+            Arc(40, 5 + 5j, 0, 0, 1, 50))
+        T0, T1 = 0.2, 0.8
+        fragment = open_path.cropped(T0, T1)
+        self._assert_same_points_by_arc_fraction(
+            fragment, open_path, T0, T1, tol=self.ARC_CROP_TOL)
+
+        # The retained travel equals the length of the original interval.
+        self.assertAlmostEqual(fragment.length(),
+                               open_path.length(T0, T1), delta=1e-8)
+
+        # Every retained segment is one of the four supported curve
+        # kinds (this interior cut spans the cubic, quadratic and arc).
+        self.assertTrue(
+            all(isinstance(seg, (Line, QuadraticBezier, CubicBezier, Arc))
+                for seg in fragment))
+        self.assertEqual(
+            {type(seg) for seg in fragment},
+            {CubicBezier, QuadraticBezier, Arc})
+
+        # A full-interval crop preserves every segment, including the line.
+        full_kinds = {type(seg) for seg in open_path.cropped(0, 1)}
+        self.assertEqual(full_kinds, {Line, CubicBezier, QuadraticBezier, Arc})
+
+    def test_cropped_geometry_matches_closed_path_without_seam_crossing(self):
+        square = Path(Line(0, 1), Line(1, 1 + 1j),
+                      Line(1 + 1j, 1j), Line(1j, 0))
+        T0, T1 = 0.25, 0.75
+        fragment = square.cropped(T0, T1)
+        self._assert_same_points_by_arc_fraction(
+            fragment, square, T0, T1)
+        self.assertAlmostEqual(fragment.length(),
+                               square.length(T0, T1), delta=self.CROP_TOL)
+        # Two full unit sides are retained.
+        self.assertEqual(len(fragment), 2)
+        self.assertTrue(all(isinstance(seg, Line) for seg in fragment))
+
+    def test_cropped_crosses_closed_path_seam_forward(self):
+        # Unit square: equal-length sides, so the path parameter maps
+        # linearly and cropped point u must equal source point
+        # (T0 + (1 - T0 + T1) * u) mod 1.
+        square = Path(Line(0, 1), Line(1, 1 + 1j),
+                      Line(1 + 1j, 1j), Line(1j, 0))
+        T0, T1 = 0.75, 0.25
+        span = 1.0 - T0 + T1
+        fragment = square.cropped(T0, T1)
+
+        # Geometry: every sampled point lies on the original contour,
+        # located by the wrapped path parameter.
+        for u in np.linspace(0.0, 1.0, 41):
+            wrapped_T = (T0 + span * u) % 1.0
+            self.assertAlmostEqual(fragment.point(u), square.point(wrapped_T),
+                                   delta=self.CROP_TOL)
+
+        # Continuous order: the last side is taken first, then the
+        # first side; the seam point 0 is crossed while moving forward.
+        self.assertEqual(len(fragment), 2)
+        self.assertEqual(fragment[0], square[3])
+        self.assertEqual(fragment[1], square[0])
+        self._assert_forward_order(square, fragment, T0, T1)
+        self.assertAlmostEqual(fragment[0].end, 0j, delta=self.CROP_TOL)
+        self.assertAlmostEqual(fragment[1].start, 0j, delta=self.CROP_TOL)
+        self.assertTrue(fragment.iscontinuous())
+
+        # The retained travel is half the perimeter (two unit sides).
+        self.assertAlmostEqual(fragment.length(), 2.0, delta=self.CROP_TOL)
+        self.assertAlmostEqual(
+            fragment.length(),
+            square.length(T0, 1) + square.length(0, T1),
+            delta=self.CROP_TOL)
+
+        # Direction: tangents away from the joints equal the original
+        # tangents at the corresponding (wrapped) parameters.
+        for u, T in [(0.1, 0.8), (0.3, 0.9), (0.7, 0.1), (0.9, 0.2)]:
+            self.assertAlmostEqual(fragment.unit_tangent(u),
+                                   square.unit_tangent(T),
+                                   delta=self.CROP_TOL)
+
+        # The seam-crossing fragment is itself an open path.
+        self.assertFalse(fragment.isclosed())
+
+    def test_cropped_crosses_seam_on_circle_of_arcs(self):
+        # A full circle made from two semicircular Arc segments.
+        radius = 100.0
+        arc1 = Arc(0j, radius + radius * 1j, 0, 0, 0, 2 * radius + 0j)
+        arc2 = Arc(2 * radius + 0j, radius + radius * 1j, 0, 0, 0, 0j)
+        circle = Path(arc1, arc2)
+        self.assertTrue(circle.isclosed())
+        circumference = 2 * pi * radius
+
+        T0, T1 = 0.75, 0.25
+        fragment = circle.cropped(T0, T1)
+
+        # Arc segments are retained as arcs (geometry type preserved).
+        self.assertTrue(all(isinstance(seg, Arc) for seg in fragment))
+        self._assert_same_points_by_arc_fraction(
+            fragment, circle, T0, T1)
+
+        # Half the circumference is retained, equal to the two forward
+        # arc pieces joined at the seam.
+        self.assertAlmostEqual(fragment.length(), pi * radius, delta=1e-8)
+        self.assertAlmostEqual(
+            fragment.length(),
+            circle.length(T0, 1) + circle.length(0, T1), delta=1e-8)
+        self.assertAlmostEqual(circle.length(), circumference, delta=1e-8)
+
+        # Forward tangents match at interior parameters across the seam.
+        span = 1.0 - T0 + T1
+        for u in (0.1, 0.3, 0.7, 0.9):
+            wrapped_T = (T0 + span * u) % 1.0
+            self.assertAlmostEqual(fragment.unit_tangent(u),
+                                   circle.unit_tangent(wrapped_T),
+                                   delta=1e-8)
+
+        # Joints join up to floating-point tolerance even though Arc
+        # endpoints computed independently differ by a tiny epsilon.
+        for i in range(len(fragment) - 1):
+            self.assertAlmostEqual(fragment[i].end, fragment[i + 1].start,
+                                   delta=1e-8)
+
+    def test_cropped_preserves_segment_geometry_definitions(self):
+        # Line: affine interpolation p(t) = (1-t)p0 + t p1.
+        line = Line(2 + 3j, 8 + 15j)
+        t0, t1 = 0.25, 0.75
+        cropped_line = Path(line).cropped(t0, t1)[0]
+        self.assertIsInstance(cropped_line, Line)
+        for u in np.linspace(0, 1, 11):
+            t = t0 + (t1 - t0) * u
+            expected = (1 - t) * line.start + t * line.end
+            self.assertAlmostEqual(cropped_line.point(u), expected,
+                                   delta=self.CROP_TOL)
+
+        # QuadraticBezier: Bernstein polynomial of degree 2.
+        quad = QuadraticBezier(0, 10 + 10j, 20)
+        qb = quad.bpoints()
+        cropped_quad = Path(quad).cropped(t0, t1)[0]
+        self.assertIsInstance(cropped_quad, QuadraticBezier)
+        for u in np.linspace(0, 1, 11):
+            t = t0 + (t1 - t0) * u
+            expected = ((1 - t) ** 2 * qb[0] + 2 * (1 - t) * t * qb[1]
+                        + t ** 2 * qb[2])
+            self.assertAlmostEqual(cropped_quad.point(u), expected,
+                                   delta=self.CROP_TOL)
+
+        # CubicBezier: Bernstein polynomial of degree 3.
+        cubic = CubicBezier(0, 5 + 10j, 15 + 10j, 20)
+        cb = cubic.bpoints()
+        cropped_cubic = Path(cubic).cropped(t0, t1)[0]
+        self.assertIsInstance(cropped_cubic, CubicBezier)
+        for u in np.linspace(0, 1, 11):
+            t = t0 + (t1 - t0) * u
+            expected = ((1 - t) ** 3 * cb[0]
+                        + 3 * (1 - t) ** 2 * t * cb[1]
+                        + 3 * (1 - t) * t ** 2 * cb[2]
+                        + t ** 3 * cb[3])
+            self.assertAlmostEqual(cropped_cubic.point(u), expected,
+                                   delta=self.CROP_TOL)
+
+        # Arc: the crop stays on the same ellipse with the same radius,
+        # rotation and sweep flag; only the parameter interval changes.
+        arc = Arc(0j, 100 + 50j, 0, 0, 1, 100 + 50j)
+        cropped_arc = Path(arc).cropped(0.3, 0.9)[0]
+        self.assertIsInstance(cropped_arc, Arc)
+        self.assertEqual(cropped_arc.radius, arc.radius)
+        self.assertEqual(cropped_arc.rotation, arc.rotation)
+        self.assertEqual(cropped_arc.sweep, arc.sweep)
+        self.assertAlmostEqual(cropped_arc.center, arc.center, delta=1e-8)
+        for u in np.linspace(0, 1, 11):
+            t = 0.3 + 0.6 * u
+            self.assertAlmostEqual(cropped_arc.point(u), arc.point(t),
+                                   delta=1e-8)
+
+    def test_cropped_fragment_is_continuous(self):
+        # Cuts landing strictly inside segments produce one cropped
+        # segment per intersected source segment, joined head to tail.
+        square = Path(Line(0, 1), Line(1, 1 + 1j),
+                      Line(1 + 1j, 1j), Line(1j, 0))
+        fragment = square.cropped(0.1, 0.6)
+        self.assertTrue(fragment.iscontinuous())
+        self.assertEqual(len(fragment), 3)
+        self.assertAlmostEqual(fragment.length(),
+                               square.length(0.1, 0.6), delta=self.CROP_TOL)
+
+        # A cut contained in a single segment returns a single segment
+        # whose endpoints are the two requested source points.
+        single = square.cropped(0.1, 0.2)
+        self.assertEqual(len(single), 1)
+        self.assertAlmostEqual(single[0].start, square.point(0.1),
+                               delta=self.CROP_TOL)
+        self.assertAlmostEqual(single[0].end, square.point(0.2),
+                               delta=self.CROP_TOL)
+
+    def test_cropped_length_equals_retained_travel(self):
+        # Open mixed path: the fragment length equals source interval
+        # length, and summing fragment segment lengths agrees.
+        open_path = Path(
+            Line(0, 10),
+            CubicBezier(10, 10 + 10j, 20 + 10j, 20),
+            QuadraticBezier(20, 30 - 5j, 40))
+        for T0, T1 in [(0.0, 1.0), (0.1, 0.9), (0.2, 0.8)]:
+            fragment = open_path.cropped(T0, T1)
+            self.assertAlmostEqual(fragment.length(),
+                                   open_path.length(T0, T1), delta=1e-8)
+            self.assertAlmostEqual(
+                fragment.length(),
+                sum(seg.length() for seg in fragment), delta=1e-8)
+
+        # Full interval keeps the whole travel without reordering.
+        full = open_path.cropped(0, 1)
+        self.assertEqual(full, open_path)
+        self.assertAlmostEqual(full.length(), open_path.length(),
+                               delta=self.CROP_TOL)
+
+        # Closed wrap-around: retained travel = tail piece + head piece.
+        square = Path(Line(0, 1), Line(1, 1 + 1j),
+                      Line(1 + 1j, 1j), Line(1j, 0))
+        wrap = square.cropped(0.75, 0.25)
+        self.assertAlmostEqual(wrap.length(), 2.0, delta=self.CROP_TOL)
+        self.assertAlmostEqual(
+            wrap.length(),
+            square.length(0.75, 1) + square.length(0, 0.25),
+            delta=self.CROP_TOL)
+
+    def test_cropped_open_path_rejects_backward_intervals(self):
+        open_path = Path(Line(0, 10), Line(10, 20))
+        # Only closed contours may be sampled across the seam.
+        with self.assertRaises(ValueError):
+            open_path.cropped(0.75, 0.25)
+        with self.assertRaises(ValueError):
+            open_path.cropped(1, 0.25)
+
+    def test_cropped_closed_path_accepts_backward_intervals(self):
+        square = Path(Line(0, 1), Line(1, 1 + 1j),
+                      Line(1 + 1j, 1j), Line(1j, 0))
+        # T0 = 1 is normalized to T0 = 0 on a closed contour.
+        from_end = square.cropped(1, 0.5)
+        self.assertEqual(from_end, square.cropped(0, 0.5))
+
+        # Cuts ending/starting exactly on segment joints keep whole
+        # segments rather than zero-length end pieces.
+        self.assertEqual(square.cropped(0, 0.5),
+                         Path(Line(0, 1), Line(1, 1 + 1j)))
+        self.assertEqual(square.cropped(0.5, 1),
+                         Path(Line(1 + 1j, 1j), Line(1j, 0)))
+
+    def test_cropped_rejects_invalid_parameters(self):
+        square = Path(Line(0, 1), Line(1, 1 + 1j),
+                      Line(1 + 1j, 1j), Line(1j, 0))
+        with self.assertRaises(AssertionError):
+            square.cropped(1, 0)
+        with self.assertRaises(AssertionError):
+            square.cropped(0.5, 1.1)
+        with self.assertRaises(AssertionError):
+            square.cropped(-0.1, 0.5)
+        with self.assertRaises(AssertionError):
+            square.cropped(0.5, 0.5)
+
+    def test_cropped_svg_roundtrip_represents_same_contour(self):
+        # Open mixed path: d() -> parse_path() reproduces the fragment.
+        open_path = Path(
+            Line(0, 10),
+            CubicBezier(10, 10 + 10j, 20 + 10j, 20),
+            QuadraticBezier(20, 30 - 5j, 40),
+            Arc(40, 5 + 5j, 0, 0, 1, 50))
+        fragment = open_path.cropped(0.2, 0.8)
+        roundtrip = parse_path(fragment.d())
+        self.assertEqual(roundtrip, fragment)
+        self.assertAlmostEqual(roundtrip.length(), fragment.length(),
+                               delta=1e-8)
+        for u in np.linspace(0, 1, 11):
+            self.assertAlmostEqual(roundtrip.point(u), fragment.point(u),
+                                   delta=self.ARC_CROP_TOL)
+
+        # Closed contour fragment crossing the seam: serialized as an
+        # open subpath starting at the cut point, it still describes the
+        # same forward piece of the contour.
+        square = Path(Line(0, 1), Line(1, 1 + 1j),
+                      Line(1 + 1j, 1j), Line(1j, 0))
+        wrap = square.cropped(0.75, 0.25)
+        wrap_roundtrip = parse_path(wrap.d())
+        self.assertEqual(wrap_roundtrip, wrap)
+        self.assertFalse(wrap_roundtrip.isclosed())
+        for u in np.linspace(0, 1, 11):
+            self.assertAlmostEqual(wrap_roundtrip.point(u), wrap.point(u),
+                                   delta=self.CROP_TOL)
+
+        # A fragment cut from an SVG-parsed closed path (with a Z
+        # command) round-trips as well.
+        zpath = parse_path('M 0,0 L 10,0 L 10,10 L 0,10 Z')
+        self.assertTrue(zpath.isclosed())
+        zfragment = zpath.cropped(0.75, 0.25)
+        self.assertEqual(parse_path(zfragment.d()), zfragment)
+        self.assertAlmostEqual(zfragment.length(), 20.0, delta=self.CROP_TOL)
+
+        # Arc-only fragment round-trips preserving the arc flags.
+        arc = Arc(0j, 100 + 50j, 0, 0, 1, 100 + 50j)
+        arc_fragment = Path(arc).cropped(0.3, 0.9)
+        self.assertEqual(parse_path(arc_fragment.d()), arc_fragment)
+
+    def test_cropped_does_not_modify_original_path(self):
+        square = Path(Line(0, 1), Line(1, 1 + 1j),
+                      Line(1 + 1j, 1j), Line(1j, 0))
+        original_repr = repr(square)
+        original_segments = list(square)
+        original_length = square.length()
+        square.cropped(0.75, 0.25)
+        square.cropped(0.1, 0.6)
+        square.cropped(0, 1)
+        self.assertEqual(repr(square), original_repr)
+        self.assertEqual(list(square), original_segments)
+        self.assertAlmostEqual(square.length(), original_length,
+                               delta=self.CROP_TOL)
+        self.assertTrue(square.isclosed())
+
+        open_path = Path(
+            Line(0, 10),
+            CubicBezier(10, 10 + 10j, 20 + 10j, 20),
+            QuadraticBezier(20, 30 - 5j, 40))
+        open_repr = repr(open_path)
+        open_path.cropped(0.2, 0.8)
+        self.assertEqual(repr(open_path), open_repr)
+
+    def test_cropped_single_segment_closed_loop(self):
+        # A closed contour made of one self-returning cubic segment.
+        # Crossing its seam must split the cubic into two forward
+        # cubic pieces joined at the loop's start/end point.
+        loop = Path(CubicBezier(0, 10 + 10j, -10 + 10j, 0))
+        self.assertTrue(loop.isclosed())
+        T0, T1 = 0.75, 0.25
+        fragment = loop.cropped(T0, T1)
+        self.assertEqual(len(fragment), 2)
+        self.assertTrue(all(isinstance(seg, CubicBezier) for seg in fragment))
+        self.assertAlmostEqual(fragment[0].end, fragment[1].start,
+                               delta=self.CROP_TOL)
+        self.assertAlmostEqual(fragment[0].end, loop.point(1),
+                               delta=self.CROP_TOL)
+        self._assert_same_points_by_arc_fraction(
+            fragment, loop, T0, T1)
+        self.assertAlmostEqual(
+            fragment.length(),
+            loop.length(T0, 1) + loop.length(0, T1), delta=1e-8)
+
     def test_transform_scale(self):
 
         line1 = Line(600.5 + 350.5j, 650.5 + 325.5j)
