@@ -94,13 +94,62 @@ def big_bounding_box(paths_n_stuff):
     return xmin, xmax, ymin, ymax
 
 
+def styled_bounding_box(paths, nodes, text_path, stroke_widths,
+                        node_radii):
+    """Returns the upright bounding box enclosing the *styled* geometry.
+
+    Unlike `big_bounding_box`, this accounts for how each element is
+    actually drawn:
+
+    * each path's geometric bounding box is expanded outward by half of
+      its own stroke width (so a thin stroke next to a thick stroke does
+      not get padded with the thick stroke's width), and
+    * each node is counted by the outer edge of its circle, i.e. its
+      center point expanded by its radius.
+
+    Args:
+        paths: iterable of Paths (or path segments), possibly empty.
+        nodes: iterable of node points (complex numbers), possibly
+            empty.
+        text_path: iterable of text anchor paths, possibly empty or
+            None.
+        stroke_widths: per-path stroke widths aligned with `paths`.
+        node_radii: per-node radii aligned with `nodes`.
+
+    Returns:
+        extrema of the union bounding box, (xmin, xmax, ymin, ymax).
+
+    Raises:
+        ValueError: if there is no styled geometry to bound.
+    """
+    bbs = []
+    if paths:
+        for thing, stroke_width in zip(paths, stroke_widths):
+            half_width = stroke_width / 2
+            xmin, xmax, ymin, ymax = thing.bbox()
+            bbs.append((xmin - half_width, xmax + half_width,
+                        ymin - half_width, ymax + half_width))
+    if nodes:
+        for point, radius in zip(nodes, node_radii):
+            bbs.append((point.real - radius, point.real + radius,
+                        point.imag - radius, point.imag + radius))
+    if text_path:
+        for thing in text_path:
+            bbs.append(thing.bbox())
+    if not bbs:
+        raise ValueError("styled_bounding_box requires at least one "
+                         "path, node, or text_path.")
+    xmins, xmaxs, ymins, ymaxs = list(zip(*bbs))
+    return min(xmins), max(xmaxs), min(ymins), max(ymaxs)
+
+
 def disvg(paths=None, colors=None, filename=None, stroke_widths=None,
           nodes=None, node_colors=None, node_radii=None,
           openinbrowser=True, timestamp=None, margin_size=0.1,
           mindim=600, dimensions=None, viewbox=None, text=None,
           text_path=None, font_size=None, attributes=None,
           svg_attributes=None, svgwrite_debug=False,
-          paths2Drawing=False, baseunit='px'):
+          paths2Drawing=False, baseunit='px', tight_viewbox=False):
     """Creates (and optionally displays) an SVG file.
 
     REQUIRED INPUTS:
@@ -167,9 +216,24 @@ def disvg(paths=None, colors=None, filename=None, stroke_widths=None,
         `width` attrinutes.  Using these three attributes allows for shifting 
         and scaling of the SVG canvas without changing the any values other 
         than those in `viewBox`, `height`, and `width`.  `viewbox` should be 
-        input as a 4-tuple, (min_x, min_y, width, height), or a string 
-        "min_x min_y width height".  Using this will override the `mindim` 
+        input as a 4-tuple, (min_x, min_y, width, height), or a string
+        "min_x min_y width height".  Using this will override the `mindim`
         parameter.
+
+        :param tight_viewbox - Only used when neither `viewbox` nor
+        `dimensions` is given.  By default (False) the automatic
+        viewBox is padded everywhere by the single largest stroke width
+        or node diameter in the drawing, leaving excess whitespace
+        around thinner elements.  When True, the viewBox is computed
+        from the union of the per-element styled extents instead: each
+        path's geometric bounding box is extended outward by half of
+        its own stroke width, and each node is included up to the outer
+        edge of its circle (its center plus its radius).  The
+        `margin_size` and `mindim` parameters are then interpreted
+        relative to this styled extent, and a drawing consisting only of
+        nodes still gets a valid viewBox.  Explicit `viewbox` and
+        `dimensions` always take precedence, and the paths and nodes
+        themselves are never modified.
 
         :param attributes - a list of dictionaries of attributes for the input
         paths.  Note: This will override any other conflicting settings.
@@ -310,10 +374,27 @@ def disvg(paths=None, colors=None, filename=None, stroke_widths=None,
             max_node_diameter = 0
 
         extra_space_for_style = max(max_stroke_width, max_node_diameter)
-        xmin -= margin_size*dx + extra_space_for_style/2
-        ymin -= margin_size*dy + extra_space_for_style/2
-        dx += 2*margin_size*dx + extra_space_for_style
-        dy += 2*margin_size*dy + extra_space_for_style
+        if tight_viewbox:
+            # Bound each element by its own styled extent: each path is
+            # extended by half its own stroke width and each node by its
+            # full circle radius, then the viewBox wraps their union.
+            xmin, xmax, ymin, ymax = styled_bounding_box(
+                paths, nodes, text_path, stroke_widths, node_radii)
+            dx = xmax - xmin
+            dy = ymax - ymin
+            if dx == 0:
+                dx = 1
+            if dy == 0:
+                dy = 1
+            xmin -= margin_size * dx
+            ymin -= margin_size * dy
+            dx += 2 * margin_size * dx
+            dy += 2 * margin_size * dy
+        else:
+            xmin -= margin_size*dx + extra_space_for_style/2
+            ymin -= margin_size*dy + extra_space_for_style/2
+            dx += 2*margin_size*dx + extra_space_for_style
+            dy += 2*margin_size*dy + extra_space_for_style
         viewbox = "%s %s %s %s" % (xmin, ymin, dx, dy)
 
         if mindim is None:
@@ -432,7 +513,7 @@ def wsvg(paths=None, colors=None, filename=None, stroke_widths=None,
          mindim=600, dimensions=None, viewbox=None, text=None,
          text_path=None, font_size=None, attributes=None,
          svg_attributes=None, svgwrite_debug=False,
-         paths2Drawing=False, baseunit='px'):
+         paths2Drawing=False, baseunit='px', tight_viewbox=False):
     """Create SVG and write to disk.
 
     Note: This is identical to `disvg()` except that `openinbrowser`
@@ -451,16 +532,18 @@ def wsvg(paths=None, colors=None, filename=None, stroke_widths=None,
                  text_path=text_path, font_size=font_size,
                  attributes=attributes, svg_attributes=svg_attributes,
                  svgwrite_debug=svgwrite_debug,
-                 paths2Drawing=paths2Drawing, baseunit=baseunit)
-    
-    
+                 paths2Drawing=paths2Drawing, baseunit=baseunit,
+                 tight_viewbox=tight_viewbox)
+
+
 def paths2Drawing(paths=None, colors=None, filename=None,
                   stroke_widths=None, nodes=None, node_colors=None,
                   node_radii=None, openinbrowser=False, timestamp=False,
                   margin_size=0.1, mindim=600, dimensions=None,
                   viewbox=None, text=None, text_path=None,
                   font_size=None, attributes=None, svg_attributes=None,
-                  svgwrite_debug=False, paths2Drawing=True, baseunit='px'):
+                  svgwrite_debug=False, paths2Drawing=True, baseunit='px',
+                  tight_viewbox=False):
     """Create and return `svg.Drawing` object.
 
     Note: This is identical to `disvg()` except that `paths2Drawing`
@@ -469,7 +552,7 @@ def paths2Drawing(paths=None, colors=None, filename=None,
 
     See `disvg()` docstring for more info.
     """
-    return disvg(paths, colors=colors, filename=filename, 
+    return disvg(paths, colors=colors, filename=filename,
                  stroke_widths=stroke_widths, nodes=nodes,
                  node_colors=node_colors, node_radii=node_radii,
                  openinbrowser=openinbrowser, timestamp=timestamp,
@@ -478,4 +561,5 @@ def paths2Drawing(paths=None, colors=None, filename=None,
                  text_path=text_path, font_size=font_size,
                  attributes=attributes, svg_attributes=svg_attributes,
                  svgwrite_debug=svgwrite_debug,
-                 paths2Drawing=paths2Drawing, baseunit=baseunit)
+                 paths2Drawing=paths2Drawing, baseunit=baseunit,
+                 tight_viewbox=tight_viewbox)
